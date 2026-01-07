@@ -159,3 +159,18 @@ module: {{ $customRunLauncherConfig.module | quote }}
 class: {{ $customRunLauncherConfig.class | quote }}
 config: {{ $customRunLauncherConfig.config | toYaml | nindent 2 }}
 {{- end }}
+
+{{- define "dagsterYaml.runLauncher.celeryRunLauncher" }}
+{{- $celeryRunLauncherConfig := .Values.runLauncher.config.celeryRunLauncher }}
+module: dagster_celery
+class: CeleryRunLauncher
+config:
+  broker:
+    env: DAGSTER_CELERY_BROKER_URL
+  backend:
+    env: DAGSTER_CELERY_BACKEND_URL
+  default_queue: {{ $celeryRunLauncherConfig.defaultQueue | default "dagster" }}
+  {{- if $celeryRunLauncherConfig.configSource }}
+  config_source: {{- $celeryRunLauncherConfig.configSource | toYaml | nindent 4 }}
+  {{- end }}
+{{- end }}

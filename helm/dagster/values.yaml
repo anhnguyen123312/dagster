@@ -509,7 +509,9 @@ scheduler:
 # Run Launcher: Configuration for run launcher
 ####################################################################################################
 runLauncher:
-  # Type can be one of [K8sRunLauncher, CeleryK8sRunLauncher, CustomRunLauncher]
+  # Type can be one of [K8sRunLauncher, CeleryK8sRunLauncher, CeleryRunLauncher, CustomRunLauncher]
+  # - CeleryK8sRunLauncher: Creates K8s Job for each STEP (many pods, cold start)
+  # - CeleryRunLauncher: Workers execute steps directly (persistent workers, no cold start)
   type: K8sRunLauncher
 
   config:
@@ -787,6 +789,71 @@ runLauncher:
 
       # Whether the launched Kubernetes Jobs and Pods should fail if the Dagster run fails.
       failPodOnRunFailure: false
+
+    # This configuration will only be used if the CeleryRunLauncher is selected
+    # CeleryRunLauncher: Persistent workers execute steps directly (no K8s Job per step)
+    # Based on: https://github.com/dagster-io/dagster/tree/master/python_modules/libraries/dagster-celery/example
+    celeryRunLauncher:
+      # Default queue for runs
+      defaultQueue: "dagster"
+
+      # Worker queues configuration
+      # Each queue creates a separate Deployment with persistent workers
+      # Workers execute steps DIRECTLY without creating K8s Jobs
+      workerQueues:
+        - name: "dagster"
+          replicaCount: 3
+          concurrency: 4  # Steps executed concurrently per worker
+          resources: {}
+          labels: {}
+          nodeSelector: {}
+          configSource: {}
+          additionalCeleryArgs: []
+
+      # Additional Celery configuration options
+      # https://docs.celeryq.dev/en/stable/userguide/configuration.html
+      configSource: {}
+
+      # CRITICAL: This image must contain your user code!
+      # Workers need access to job definitions to execute steps
+      image:
+        repository: "docker.io/dagster/dagster-celery-k8s"
+        tag: ~
+        pullPolicy: IfNotPresent
+
+      env: {}
+      envConfigMaps: []
+      envSecrets: []
+
+      annotations: {}
+      nodeSelector: {}
+      affinity: {}
+      tolerations: []
+      podSecurityContext: {}
+      securityContext: {}
+      resources: {}
+
+      # Volumes and mounts
+      volumes: []
+      volumeMounts: []
+
+      # Enable the check-db-ready initContainer
+      checkDbReadyInitContainer: true
+
+      # Health checks
+      livenessProbe:
+        initialDelaySeconds: 30
+        periodSeconds: 10
+        timeoutSeconds: 10
+        failureThreshold: 3
+
+      readinessProbe:
+        initialDelaySeconds: 10
+        periodSeconds: 10
+        timeoutSeconds: 5
+
+      # Override the default K8s scheduler
+      # schedulerName: ~
 
     ## Uncomment this configuration will only be used if the CustomRunLauncher is selected.
     ## Using this setting requires a custom webserver image that defines the user specified

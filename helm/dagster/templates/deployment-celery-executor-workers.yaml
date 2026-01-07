@@ -1,0 +1,213 @@
+{{- if eq .Values.runLauncher.type "CeleryRunLauncher" }}
+{{- $celeryRunLauncherConfig := .Values.runLauncher.config.celeryRunLauncher }}
+{{ range $queue := $celeryRunLauncherConfig.workerQueues }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "dagster.fullname" $ }}-celery-executor-{{ $queue.name }}
+  labels:
+    {{- include "dagster.labels" $ | nindent 4 }}
+    component: celery-executor
+    queue: {{ $queue.name }}
+  {{- with $celeryRunLauncherConfig.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: {{ $queue.replicaCount | default 2 }}
+  selector:
+    matchLabels:
+      {{- include "dagster.selectorLabels" $ | nindent 6 }}
+      component: celery-executor
+      queue: {{ $queue.name }}
+  template:
+    metadata:
+      labels:
+        {{- include "dagster.selectorLabels" $ | nindent 8 }}
+        component: celery-executor
+        queue: {{ $queue.name }}
+        {{- with $queue.labels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/dagster-instance: {{ include (print $.Template.BasePath "/configmap-instance.yaml") $ | sha256sum }}
+        checksum/celery-config: {{ include (print $.Template.BasePath "/configmap-celery-executor.yaml") $ | sha256sum }}
+        {{- with $celeryRunLauncherConfig.annotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+    {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+    {{- end }}
+      serviceAccountName: {{ include "dagster.serviceAccountName" $ }}
+      automountServiceAccountToken: true
+      {{- with $celeryRunLauncherConfig.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        {{- if $celeryRunLauncherConfig.checkDbReadyInitContainer }}
+        - name: check-db-ready
+          image: {{ include "dagster.externalPostgresImage.name" $.Values.postgresql.image | quote }}
+          imagePullPolicy: "{{- $.Values.postgresql.image.pullPolicy -}}"
+          command: ['sh', '-c', {{ include "dagster.postgresql.pgisready" $ | squote }}]
+          {{- with $celeryRunLauncherConfig.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        {{- end }}
+        {{- if $.Values.rabbitmq.enabled }}
+        - name: check-rabbitmq-ready
+          image: {{ include "dagster.externalImage.name" $.Values.busybox.image | quote }}
+          imagePullPolicy: {{ $.Values.busybox.image.pullPolicy | quote }}
+          command: ["sh", "-c", {{ include "dagster.rabbitmq.alivenessTest" $ | quote }}]
+          {{- with $celeryRunLauncherConfig.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        {{- end }}
+      containers:
+        - name: celery-worker
+          {{- with $celeryRunLauncherConfig.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          imagePullPolicy: {{ $celeryRunLauncherConfig.image.pullPolicy | default "IfNotPresent" }}
+          image: {{ include "dagster.dagsterImage.name" (list $ $celeryRunLauncherConfig.image) | quote }}
+          command: ["dagster-celery"]
+          args:
+            - "worker"
+            - "start"
+            - "-A"
+            - "dagster_celery.app"  # CRITICAL: dagster_celery.app, NOT dagster_celery_k8s.app
+            - "-y"
+            - "{{ $.Values.global.dagsterHome }}/celery-config.yaml"
+            - "-q"
+            - "{{- $queue.name -}}"
+            - "--"
+            - "--concurrency={{ $queue.concurrency | default 4 }}"
+            - "--prefetch-multiplier={{ $queue.prefetchMultiplier | default 1 }}"
+            {{- if $queue.additionalCeleryArgs }}
+            {{- range $queue.additionalCeleryArgs }}
+            - "{{ . }}"
+            {{- end }}
+            {{- end }}
+          env:
+            - name: DAGSTER_PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "dagster.postgresql.secretName" $ | quote }}
+                  key: postgresql-password
+            - name: DAGSTER_HOME
+              value: {{ $.Values.global.dagsterHome | quote }}
+            {{- range $key, $value := $celeryRunLauncherConfig.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+          envFrom:
+            - configMapRef:
+                name: {{ template "dagster.fullname" $ }}-celery-executor-env
+            {{- range $celeryRunLauncherConfig.envConfigMaps }}
+            - configMapRef:
+                {{- toYaml . | nindent 16 }}
+            {{- end }}
+            - secretRef:
+                name: {{ $.Values.global.celeryConfigSecretName }}
+            {{- range $celeryRunLauncherConfig.envSecrets }}
+            - secretRef:
+                {{- toYaml . | nindent 16 }}
+            {{- end }}
+          volumeMounts:
+            - name: dagster-instance
+              mountPath: "{{ $.Values.global.dagsterHome }}/dagster.yaml"
+              subPath: dagster.yaml
+            - name: celery-config
+              mountPath: "{{ $.Values.global.dagsterHome }}/celery-config.yaml"
+              subPath: celery.yaml
+            {{- range $celeryRunLauncherConfig.volumeMounts }}
+            - {{- toYaml . | nindent 14 }}
+            {{- end }}
+          {{- with $queue.resources | default $celeryRunLauncherConfig.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if $celeryRunLauncherConfig.livenessProbe }}
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - celery -A dagster_celery.app inspect ping -d celery@${HOSTNAME} | grep -q "pong"
+            {{- if hasKey $celeryRunLauncherConfig.livenessProbe "initialDelaySeconds" }}
+            initialDelaySeconds: {{ $celeryRunLauncherConfig.livenessProbe.initialDelaySeconds }}
+            {{- else }}
+            initialDelaySeconds: 30
+            {{- end }}
+            {{- if hasKey $celeryRunLauncherConfig.livenessProbe "periodSeconds" }}
+            periodSeconds: {{ $celeryRunLauncherConfig.livenessProbe.periodSeconds }}
+            {{- else }}
+            periodSeconds: 10
+            {{- end }}
+            {{- if hasKey $celeryRunLauncherConfig.livenessProbe "timeoutSeconds" }}
+            timeoutSeconds: {{ $celeryRunLauncherConfig.livenessProbe.timeoutSeconds }}
+            {{- else }}
+            timeoutSeconds: 10
+            {{- end }}
+            {{- if hasKey $celeryRunLauncherConfig.livenessProbe "failureThreshold" }}
+            failureThreshold: {{ $celeryRunLauncherConfig.livenessProbe.failureThreshold }}
+            {{- else }}
+            failureThreshold: 3
+            {{- end }}
+          {{- end }}
+          {{- if $celeryRunLauncherConfig.readinessProbe }}
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - celery -A dagster_celery.app inspect ping -d celery@${HOSTNAME} | grep -q "pong"
+            {{- if hasKey $celeryRunLauncherConfig.readinessProbe "initialDelaySeconds" }}
+            initialDelaySeconds: {{ $celeryRunLauncherConfig.readinessProbe.initialDelaySeconds }}
+            {{- else }}
+            initialDelaySeconds: 10
+            {{- end }}
+            {{- if hasKey $celeryRunLauncherConfig.readinessProbe "periodSeconds" }}
+            periodSeconds: {{ $celeryRunLauncherConfig.readinessProbe.periodSeconds }}
+            {{- else }}
+            periodSeconds: 10
+            {{- end }}
+            {{- if hasKey $celeryRunLauncherConfig.readinessProbe "timeoutSeconds" }}
+            timeoutSeconds: {{ $celeryRunLauncherConfig.readinessProbe.timeoutSeconds }}
+            {{- else }}
+            timeoutSeconds: 5
+            {{- end }}
+          {{- end }}
+      volumes:
+        - name: dagster-instance
+          configMap:
+            name: {{ template "dagster.fullname" $ }}-instance
+        - name: celery-config
+          configMap:
+            name: {{ template "dagster.fullname" $ }}-celery-executor-config
+        {{- range $celeryRunLauncherConfig.volumes }}
+        - {{- toYaml . | nindent 10 }}
+        {{- end }}
+      {{- with $queue.nodeSelector | default $celeryRunLauncherConfig.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $celeryRunLauncherConfig.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $celeryRunLauncherConfig.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if $celeryRunLauncherConfig.schedulerName }}
+      schedulerName: {{ $celeryRunLauncherConfig.schedulerName }}
+      {{- end }}
+{{- end }}
+{{- end }}
