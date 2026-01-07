@@ -1,0 +1,154 @@
+---
+global:
+  postgresqlSecretName: ""
+  dagsterHome: ""
+  serviceAccountName: ""
+  celeryConfigSecretName: ""
+  dagsterInstanceConfigMap: ""
+
+dagsterHome: "/opt/dagster/dagster_home"
+postgresqlSecretName: "dagster-postgresql-secret"
+celeryConfigSecretName: "dagster-celery-config-secret"
+
+# Include the Dagster instance configuration from the main chart's configmap in worker pods.
+# Set to true when workers are in the same namespace as the main Dagster chart.
+# Set to false when workers are in a different namespace to avoid mount issues.
+includeInstance: true
+
+# Enable the check-db-ready initContainer
+checkDbReadyInitContainer: true
+
+# Worker queues configuration
+# Each queue creates a persistent Deployment that listens to Redis
+workerQueues:
+  - name: "dagster"
+    replicaCount: 2
+    concurrency: 4
+    image:
+      repository: "docker.io/dagster/dagster-celery-k8s"
+      tag: "1.12.8"
+      pullPolicy: "IfNotPresent"
+    resources:
+      requests:
+        cpu: "500m"
+        memory: "512Mi"
+      limits:
+        cpu: "2000m"
+        memory: "2Gi"
+    labels: {}
+    nodeSelector: {}
+    affinity: {}
+    tolerations: []
+    podSecurityContext: {}
+    securityContext: {}
+    configSource: {}
+    additionalCeleryArgs: []
+
+# Default image configuration (can be overridden per queue)
+image:
+  repository: "docker.io/dagster/dagster-celery-k8s"
+  tag: "1.12.8"
+  pullPolicy: "IfNotPresent"
+
+# Default resources for workers
+resources:
+  requests:
+    cpu: "500m"
+    memory: "512Mi"
+  limits:
+    cpu: "2000m"
+    memory: "2Gi"
+
+# Environment variables for all workers
+env:
+  ENV: "production"
+  DAGSTER_DEBUG: "true"
+  UV_CACHE_DIR: "/tmp/uv_cache"
+
+# Additional ConfigMaps to load environment variables from
+envConfigMaps: []
+
+# Additional Secrets to load environment variables from
+envSecrets:
+  - name: dagster-secret
+
+# Celery configuration options
+# https://docs.celeryq.dev/en/stable/userguide/configuration.html
+configSource:
+  worker_prefetch_multiplier: 1
+  task_acks_late: true
+  task_reject_on_worker_lost: true
+  broker_connection_retry_on_startup: true
+  task_soft_time_limit: 3600   # 1 hour soft limit
+  task_time_limit: 3900        # 1 hour 5 min hard limit
+
+# Pod annotations
+annotations: {}
+
+# Default node selector
+nodeSelector: {}
+
+# Default affinity
+affinity: {}
+
+# Default tolerations
+tolerations: []
+
+# Pod security context
+podSecurityContext: {}
+
+# Security context
+securityContext: {}
+
+# Volumes for all workers
+volumes: []
+
+# Volume mounts for all workers
+volumeMounts: []
+
+# Liveness probe configuration
+livenessProbe:
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 10
+  failureThreshold: 3
+
+# Readiness probe configuration
+readinessProbe:
+  initialDelaySeconds: 10
+  periodSeconds: 10
+  timeoutSeconds: 5
+
+# Pod security context
+podSecurityContext:
+  runAsUser: 1001
+  runAsGroup: 1001
+  fsGroup: 1001
+  fsGroupChangePolicy: "OnRootMismatch"
+
+# Container security context
+securityContext:
+  allowPrivilegeEscalation: false
+
+# Specify secrets to run containers based on images in private registries
+imagePullSecrets: []
+
+serviceAccount:
+  create: true
+
+  # Specifies the name for the service account to reference in the chart.
+  # Note that setting the global service account name will override this field.
+  name: ""
+
+  annotations: {}
+
+# Whether to bind a role to the service account
+rbacEnabled: true
+
+# Scheduler name for worker pods
+schedulerName: ""
+
+####################################################################################################
+# Extra Manifests: (Optional) Create additional k8s resources within this chart
+####################################################################################################
+extraManifests: []

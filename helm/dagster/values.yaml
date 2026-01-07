@@ -483,6 +483,47 @@ dagster-user-deployments:
         annotations: {}
 
 ####################################################################################################
+# Celery Workers: Configuration for Celery workers subchart
+####################################################################################################
+dagster-celery-workers:
+  # Enable the celery workers subchart
+  # Set to false if you plan to deploy workers in a separate Helm release
+  enabled: true
+
+  # If you plan on deploying workers in a separate Helm release, set this to false.
+  enableSubchart: true
+
+  # Specify secrets to run worker containers based on images in private registries
+  imagePullSecrets: []
+
+  # Worker queues configuration
+  # Each queue creates a persistent Deployment that listens to Redis
+  workerQueues: []
+  # Example:
+  # workerQueues:
+  #   - name: "dagster"
+  #     replicaCount: 3
+  #     concurrency: 4
+  #     image:
+  #       repository: "docker.io/dagster/dagster-celery-k8s"
+  #       tag: "1.12.8"
+  #       pullPolicy: "IfNotPresent"
+  #     resources:
+  #       requests:
+  #         cpu: "500m"
+  #         memory: "512Mi"
+  #       limits:
+  #         cpu: "2000m"
+  #         memory: "2Gi"
+  #     nodeSelector:
+  #       node_role: appnodes
+  #     tolerations:
+  #       - key: appnodes
+  #         operator: Equal
+  #         value: "true"
+  #         effect: NoSchedule
+
+####################################################################################################
 # Scheduler: Configuration for the scheduler
 ####################################################################################################
 scheduler:

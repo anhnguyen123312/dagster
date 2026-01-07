@@ -12,9 +12,9 @@ data:
     execution:
       celery:
         broker:
-          env: DAGSTER_CELERY_BROKER_URL
+          env: CELERY_BROKER_URL
         backend:
-          env: DAGSTER_CELERY_BACKEND_URL
+          env: CELERY_RESULT_BACKEND
         {{- if $celeryRunLauncherConfig.configSource }}
         config_source: {{ merge $celeryRunLauncherConfig.configSource (dict) | toYaml | nindent 10 }}
         {{- end }}
@@ -26,7 +26,6 @@ metadata:
   labels:
     {{- include "dagster.labels" . | nindent 4 }}
 data:
-  DAGSTER_HOME: {{ .Values.global.dagsterHome | quote }}
   {{- range $key, $value := $celeryRunLauncherConfig.env }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}
