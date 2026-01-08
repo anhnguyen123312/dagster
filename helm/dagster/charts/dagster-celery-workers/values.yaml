@@ -1,0 +1,121 @@
+# Enable/disable subchart
+enabled: true
+enableSubchart: true
+
+# Enable RBAC
+rbacEnabled: true
+
+# Docker image registry secrets
+imagePullSecrets: []
+
+# Default image for celery workers
+image:
+  repository: "harbor-staging.firegroup.io/compass/trueprofit/integration-ingress"
+  tag: "celery-4a2be51f-1767806033"
+  pullPolicy: "Always"
+
+# DAGSTER_HOME directory
+dagsterHome: "/opt/dagster/dagster_home"
+
+# Worker queues configuration
+workerQueues: []
+# Example:
+# workerQueues:
+#   - name: "dagster"
+#     replicaCount: 2
+#     concurrency: 4
+#     resources:
+#       requests:
+#         cpu: "500m"
+#         memory: "512Mi"
+#       limits:
+#         cpu: "2000m"
+#         memory: "2Gi"
+
+# Global configuration
+global:
+  fullnameOverride: ""
+  postgresqlSecretName: "dagster-postgresql-secret"
+  celeryConfigSecretName: "dagster-celery-config-secret"
+  dagsterHome: "/opt/dagster/dagster_home"
+  postgresqlHost: "postgres-postgresql"
+  postgresqlPort: "5432"
+  postgresqlUser: "postgres"
+
+# Include dagster.yaml instance config
+includeInstance: true
+
+# Check DB ready init container
+checkDbReadyInitContainer: true
+
+# Additional environment variables (applied to all workers)
+env: {}
+
+# Additional ConfigMaps to load env from (applied to all workers)
+envConfigMaps: []
+
+# Additional Secrets to load env from (applied to all workers)
+envSecrets: []
+
+# Volume mounts for all workers
+volumeMounts: []
+
+# Volumes for all workers
+volumes: []
+
+# Resources for all workers (can be overridden per queue)
+resources: {}
+
+# Healthcheck configuration - file-based health check
+healthcheck:
+  enabled: true
+  intervalSeconds: 30
+  maxAgeSeconds: 90
+  resources:
+    requests:
+      cpu: "50m"
+      memory: "64Mi"
+    limits:
+      cpu: "100m"
+      memory: "128Mi"
+
+# Liveness probe configuration
+livenessProbe:
+  initialDelaySeconds: 60
+  periodSeconds: 30
+  timeoutSeconds: 10
+  failureThreshold: 3
+
+# Readiness probe configuration
+readinessProbe:
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+# Pod security context
+podSecurityContext: {}
+
+# Container security context
+securityContext: {}
+
+# Node selector for all workers
+nodeSelector: {}
+
+# Tolerations for all workers
+tolerations: []
+
+# Affinity for all workers
+affinity: {}
+
+# Scheduler name
+schedulerName: ""
+
+# Service account
+serviceAccount:
+  create: false
+  name: ""
+  annotations: {}
+
+# Annotations for pods
+annotations: {}

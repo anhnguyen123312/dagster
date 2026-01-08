@@ -1,0 +1,12 @@
+{{- if .Values.workerQueues }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $.Values.global.fullnameOverride | default $.Release.Name }}-celery-env
+  labels:
+    {{- include "dagster.labels" $ | nindent 4 }}
+data:
+  {{- range $key, $value := $.Values.env }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+{{- end }}

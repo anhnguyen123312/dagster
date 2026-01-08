@@ -1,0 +1,20 @@
+{{- if .Values.workerQueues }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $.Values.global.fullnameOverride | default $.Release.Name }}-celery-config
+  labels:
+    {{- include "dagster.labels" $ | nindent 4 }}
+data:
+  celery.yaml: |
+    execution:
+      celery:
+        broker:
+          env: DAGSTER_CELERY_BROKER_URL
+        backend:
+          env: DAGSTER_CELERY_BACKEND_URL
+        config_source:
+          {{- if $.Values.configSource }}
+          {{- toYaml $.Values.configSource | nindent 4 }}
+          {{- end }}
+{{- end }}

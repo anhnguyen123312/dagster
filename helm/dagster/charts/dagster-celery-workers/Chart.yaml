@@ -1,0 +1,12 @@
+apiVersion: v2
+name: dagster-celery-workers
+version: 0.0.1-dev
+description: A Helm chart to deploy Celery workers for Dagster with K8sRunLauncher + celery_executor
+type: application
+keywords:
+  - dagster
+  - celery
+  - workers
+  - k8s-run-launcher
+maintainers:
+  - name: dagster-celery-workers

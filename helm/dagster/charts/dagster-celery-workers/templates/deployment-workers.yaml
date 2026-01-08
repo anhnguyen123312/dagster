@@ -1,0 +1,259 @@
+{{- if .Values.workerQueues }}
+{{ range $queue := .Values.workerQueues }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $.Values.global.fullnameOverride | default $.Release.Name }}-celery-worker-{{ $queue.name }}
+  labels:
+    {{- include "dagster.labels" $ | nindent 4 }}
+    component: celery-worker
+    queue: {{ $queue.name }}
+  {{- with $.Values.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: {{ $queue.replicaCount | default 2 }}
+  selector:
+    matchLabels:
+      {{- include "dagster.selectorLabels" $ | nindent 6 }}
+      component: celery-worker
+      queue: {{ $queue.name }}
+  template:
+    metadata:
+      labels:
+        {{- include "dagster.selectorLabels" $ | nindent 8 }}
+        component: celery-worker
+        queue: {{ $queue.name }}
+        {{- with $queue.labels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/celery-config: {{ include (print $.Template.BasePath "/configmap-celery.yaml") $ | sha256sum }}
+        {{- if $.Values.includeInstance }}
+        checksum/dagster-instance: {{ printf "%s-instance" ($.Values.global.fullnameOverride | default $.Release.Name) | sha256sum }}
+        {{- end }}
+        {{- with $.Values.annotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+    {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+    {{- end }}
+      serviceAccountName: {{ include "dagster.serviceAccountName" $ }}
+      automountServiceAccountToken: true
+      {{- with $.Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        {{- if $.Values.checkDbReadyInitContainer }}
+        - name: check-db-ready
+          image: postgres:14-alpine
+          imagePullPolicy: "IfNotPresent"
+          command: ['sh', '-c', 'pg_isready -h $DB_HOST -p $DB_PORT -U $DB_USER']
+          env:
+            - name: DB_HOST
+              value: "{{ $.Values.global.postgresqlHost | default "postgres-postgresql" }}"
+            - name: DB_PORT
+              value: "{{ $.Values.global.postgresqlPort | default "5432" }}"
+            - name: DB_USER
+              value: "{{ $.Values.global.postgresqlUser | default "postgres" }}"
+          {{- with $.Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        {{- end }}
+      containers:
+        - name: celery-worker
+          {{- with $.Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy | default "IfNotPresent" }}
+          image: "{{ $.Values.image.repository }}:{{ $.Values.image.tag | default $.Chart.AppVersion }}"
+          command: ["uv"]
+          args:
+            - "run"
+            - "dagster-celery"
+            - "worker"
+            - "start"
+            - "-A"
+            - "dagster_celery.app"
+            - "-y"
+            - "{{ $.Values.dagsterHome }}/celery-config.yaml"
+            - "-q"
+            - "{{- $queue.name -}}"
+            - "--"
+            - "--concurrency={{ $queue.concurrency | default 4 }}"
+            - "--prefetch-multiplier={{ $queue.prefetchMultiplier | default 1 }}"
+            - "--loglevel=info"
+            {{- if $queue.additionalCeleryArgs }}
+            {{- range $queue.additionalCeleryArgs }}
+            - "{{ . }}"
+            {{- end }}
+            {{- end }}
+          env:
+            - name: DAGSTER_HOME
+              value: {{ $.Values.dagsterHome | quote }}
+            - name: DAGSTER_PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.global.postgresqlSecretName | default "dagster-postgresql-secret" }}
+                  key: postgresql-password
+            - name: HEALTHCHECK_FILE
+              value: "{{ $.Values.dagsterHome }}/worker_healthy"
+            {{- range $key, $value := $.Values.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+          envFrom:
+            - configMapRef:
+                name: {{ $.Values.global.fullnameOverride | default $.Release.Name }}-celery-env
+            {{- range $.Values.envConfigMaps }}
+            - configMapRef:
+                {{- toYaml . | nindent 16 }}
+            {{- end }}
+            - secretRef:
+                name: {{ $.Values.global.celeryConfigSecretName | default $.Values.celeryConfigSecretName }}
+            {{- range $.Values.envSecrets }}
+            - secretRef:
+                {{- toYaml . | nindent 16 }}
+            {{- end }}
+          volumeMounts:
+            {{- if $.Values.includeInstance }}
+            - name: dagster-instance
+              mountPath: "{{ $.Values.dagsterHome }}/dagster.yaml"
+              subPath: dagster.yaml
+            {{- end }}
+            - name: celery-config
+              mountPath: "{{ $.Values.dagsterHome }}/celery-config.yaml"
+              subPath: celery.yaml
+            - name: dagster-home-write
+              mountPath: "{{ $.Values.dagsterHome }}"
+            {{- range $.Values.volumeMounts }}
+            - {{- toYaml . | nindent 14 }}
+            {{- end }}
+            {{- range $queue.volumeMounts }}
+            - {{- toYaml . | nindent 14 }}
+            {{- end }}
+          {{- with $queue.resources | default $.Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if $.Values.livenessProbe }}
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  if [ -f "$HEALTHCHECK_FILE" ]; then
+                    FILE_AGE=$(($(date +%s) - $(date -r "$HEALTHCHECK_FILE" +%s)))
+                    if [ $FILE_AGE -lt {{ $.Values.healthcheck.maxAgeSeconds | default 90 }} ]; then
+                      exit 0
+                    fi
+                  fi
+                  exit 1
+            {{- with $.Values.livenessProbe }}
+            {{- if hasKey . "initialDelaySeconds" }}
+            initialDelaySeconds: {{ .initialDelaySeconds }}
+            {{- end }}
+            {{- if hasKey . "periodSeconds" }}
+            periodSeconds: {{ .periodSeconds }}
+            {{- end }}
+            {{- if hasKey . "timeoutSeconds" }}
+            timeoutSeconds: {{ .timeoutSeconds }}
+            {{- end }}
+            {{- if hasKey . "failureThreshold" }}
+            failureThreshold: {{ .failureThreshold }}
+            {{- end }}
+            {{- end }}
+          {{- end }}
+          {{- if $.Values.readinessProbe }}
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  if [ -f "$HEALTHCHECK_FILE" ]; then
+                    FILE_AGE=$(($(date +%s) - $(date -r "$HEALTHCHECK_FILE" +%s)))
+                    if [ $FILE_AGE -lt {{ $.Values.healthcheck.maxAgeSeconds | default 90 }} ]; then
+                      exit 0
+                    fi
+                  fi
+                  exit 1
+            {{- with $.Values.readinessProbe }}
+            {{- if hasKey . "initialDelaySeconds" }}
+            initialDelaySeconds: {{ .initialDelaySeconds }}
+            {{- end }}
+            {{- if hasKey . "periodSeconds" }}
+            periodSeconds: {{ .periodSeconds }}
+            {{- end }}
+            {{- if hasKey . "timeoutSeconds" }}
+            timeoutSeconds: {{ .timeoutSeconds }}
+            {{- end }}
+            {{- end }}
+          {{- end }}
+        {{- if $.Values.healthcheck.enabled }}
+        - name: healthcheck-updater
+          image: "{{ $.Values.image.repository }}:{{ $.Values.image.tag | default $.Chart.AppVersion }}"
+          imagePullPolicy: {{ $.Values.image.pullPolicy | default "IfNotPresent" }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              while true; do
+                if pgrep -f "celery worker" > /dev/null; then
+                  touch "$HEALTHCHECK_FILE"
+                fi
+                sleep {{ $.Values.healthcheck.intervalSeconds | default 30 }}
+              done
+          env:
+            - name: HEALTHCHECK_FILE
+              value: "{{ $.Values.dagsterHome }}/worker_healthy"
+          volumeMounts:
+            - name: dagster-home-write
+              mountPath: "{{ $.Values.dagsterHome }}"
+          {{- with $.Values.healthcheck.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        {{- end }}
+      volumes:
+        {{- if $.Values.includeInstance }}
+        - name: dagster-instance
+          configMap:
+            name: {{ $.Values.global.dagsterInstanceConfigMap | default (printf "%s-instance" ($.Values.global.fullnameOverride | default $.Release.Name)) }}
+        {{- end }}
+        - name: celery-config
+          configMap:
+            name: {{ $.Values.global.fullnameOverride | default $.Release.Name }}-celery-config
+        - name: dagster-home-write
+          emptyDir: {}
+        {{- range $.Values.volumes }}
+        - {{- toYaml . | nindent 10 }}
+        {{- end }}
+        {{- range $queue.volumes }}
+        - {{- toYaml . | nindent 10 }}
+        {{- end }}
+      {{- with $queue.nodeSelector | default $.Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $.Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $queue.tolerations | default $.Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if $.Values.schedulerName }}
+      schedulerName: {{ $.Values.schedulerName }}
+      {{- end }}
+{{- end }}
+{{- end }}
